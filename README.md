@@ -13,7 +13,7 @@ The repo copies are created when they are first accessed, so the workflow is:
 
 ## Known users
 
-The git repo for known users will persit for a short amount of time providing an ephemeral repo. The repos are either explicitly cleaned up, or are deleted as the hosting environment scales to 0, so the lifetime of the ephemeral repos is not guaranteed.
+The git repo for known users will persist for a short amount of time providing an ephemeral repo. The repos are either explicitly cleaned up, or are deleted as the hosting environment scales to 0, so the lifetime of the ephemeral repos is not guaranteed.
 
 ## Sample repos
 
@@ -50,13 +50,13 @@ git clone https://whatever@mockgit.octopusdemos.com/repo/platformhubrepo
 Start the server using the pre-built image from GitHub Container Registry:
 
 ```bash
-docker run -d --name mockgitserver -p 8080:8080 ghcr.io/OctopusSolutionsEngineering/mockgitrepo:latest
+docker run -d --name mockgitserver -p 8080:8080 ghcr.io/mcasperson/mockgitrepo:latest
 ```
 
 Or with Podman:
 
 ```bash
-podman run -d --name mockgitserver -p 8080:8080 ghcr.io/OctopusSolutionsEngineering/mockgitrepo:latest
+podman run -d --name mockgitserver -p 8080:8080 ghcr.io/mcasperson/mockgitrepo:latest
 ```
 
 Configuration environment variables:
@@ -93,6 +93,72 @@ Run the locally built image:
 
 ```bash
 docker run -d --name mockgitserver -p 8080:8080 mockgitserver
+```
+
+## Running locally with Azurite
+
+Credentials are persisted to an Azure Storage Table. [Azurite](https://learn.microsoft.com/azure/storage/common/storage-use-azurite) is the Azure Storage emulator, and lets you run the application locally without an Azure account.
+
+### 1. Start Azurite
+
+Using Docker (only the table service is needed). `--tableHost 0.0.0.0` is required so the application container can reach Azurite:
+
+```bash
+docker run -d --name azurite -p 10002:10002 \
+  mcr.microsoft.com/azure-storage/azurite \
+  azurite-table --tableHost 0.0.0.0
+```
+
+Or with npm:
+
+```bash
+npm install -g azurite
+azurite-table --location /tmp/azurite --tableHost 0.0.0.0
+```
+
+### 2. Set the environment variables
+
+| Variable | Description |
+|----------|-------------|
+| `AzureWebJobsStorage` | Azure Storage connection string. Required for the credentials API. |
+| `GIT_SERVICE_TOKEN` | Token that must be sent in the `X_MOCKGIT_SERVICE_API_KEY` header when calling `/api/credentials`. A random token is generated and logged at startup if unset. |
+| `GIT_DISABLE_AUTH` | Set to `true` to skip credential checks. Optional. |
+| `PORT` | Port the server listens on. Defaults to `8080`. |
+
+The connection string below uses the well-known Azurite development account. When the application runs in Docker, `host.docker.internal` resolves to the host machine where Azurite is listening:
+
+```bash
+export AzureWebJobsStorage="DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;TableEndpoint=http://host.docker.internal:10002/devstoreaccount1;"
+export GIT_SERVICE_TOKEN="tokengoeshere"
+```
+
+If you run the application directly on the host (not in Docker), use `127.0.0.1` in place of `host.docker.internal`.
+
+### 3. Launch the application
+
+Run the pre-built image from GitHub Container Registry with the variables passed through:
+
+```bash
+docker run -d --name mockgitserver -p 8080:8080 \
+  -e AzureWebJobsStorage \
+  -e GIT_SERVICE_TOKEN \
+  ghcr.io/mcasperson/mockgitrepo:latest
+```
+
+To use a locally built image instead (see [Building Locally](#building-locally)), replace the image name with `mockgitserver`.
+
+On Linux, add `--add-host=host.docker.internal:host-gateway` so the container can resolve `host.docker.internal`.
+
+### 4. Verify
+
+Clone a repo, and persist a credential:
+
+```bash
+git clone http://myusername@localhost:8080/repo/platformhubrepo
+
+curl -X PUT -H "X_MOCKGIT_SERVICE_API_KEY: tokengoeshere" \
+  -d '{"data":{"type": "credentials", "id": "user1", "attributes": {"password": "blah"}}}' \
+  http://localhost:8080/api/credentials
 ```
 
 ## Using the hosted version
